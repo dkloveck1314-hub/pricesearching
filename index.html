@@ -58,14 +58,6 @@
           重新載入
         </button>
 
-        <label class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors cursor-pointer">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-          </svg>
-          <span>預覽本機 Excel</span>
-          <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" class="sr-only" />
-        </label>
-
         <button id="helpBtn" type="button" title="GitHub 更新說明"
           class="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -352,7 +344,7 @@
       cart: [], // { id, name, price, qty, isCustom }
       discount: 0,
       taxMode: "none",
-      sourceType: "fallback" // "github" | "local" | "fallback"
+      sourceType: "fallback" // "github" | "fallback"
     };
 
     // Helpers
@@ -462,30 +454,6 @@
         setStatus("預覽模式：內建 價格表.xlsx 資料", "bg-amber-400");
         renderAll();
       }
-    }
-
-    function handleLocalFile(file) {
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        try {
-          const parsed = parseWorkbook(e.target.result);
-          const names = Object.keys(parsed);
-          if (!names.length) {
-            showToast("找不到有效的品名與價格資料", "error");
-            return;
-          }
-          state.sheets = parsed;
-          state.activeSheet = names[0];
-          state.sourceType = "local";
-          setStatus(`本機預覽：${file.name}`, "bg-blue-500");
-          showToast(`已載入 ${file.name}（共 ${parsed[names[0]].rows.length} 筆）`);
-          renderAll();
-        } catch (err) {
-          showToast("讀取 Excel 失敗，請確認檔案格式", "error");
-        }
-      };
-      reader.readAsArrayBuffer(file);
     }
 
     // Cart Operations
@@ -832,11 +800,6 @@
 
     $("copyQuoteBtn").addEventListener("click", copyQuote);
     $("exportCsvBtn").addEventListener("click", exportCsv);
-
-    $("fileInput").addEventListener("change", (e) => {
-      handleLocalFile(e.target.files[0]);
-      e.target.value = "";
-    });
 
     $("reloadBtn").addEventListener("click", () => {
       loadFromGitHub().then(() => {

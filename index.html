@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>查價與價格計算系統</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
     body {
       font-family: "Inter", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
@@ -50,7 +49,7 @@
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
-        <button id="reloadBtn" type="button" title="重新讀取 GitHub 上的 價格表.xlsx"
+        <button id="reloadBtn" type="button" title="重新讀取最新的 data.json 價格資料"
           class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -256,14 +255,14 @@
         </button>
       </div>
       <div class="p-5 space-y-3 text-sm text-slate-600 leading-relaxed">
-        <p>這個網頁設計為 <strong>純靜態網頁</strong>，直接放在 GitHub Pages 即可免費運作，不需要架設伺服器：</p>
+        <p>本網頁部署於 <strong>Public Repo（網頁區）</strong>，只讀取自動同步過來的 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">data.json</code>，原始 Excel 不會暴露在公開網址上：</p>
         <ol class="list-decimal list-inside space-y-2 text-slate-700">
-          <li>在 GitHub 建立一個公開 Repository，上傳 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">index.html</code> 與 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">價格表.xlsx</code> 到<strong>同一個資料夾</strong>。</li>
-          <li>前往 <strong>Settings → Pages</strong>，Source 選擇 <code>Deploy from a branch</code> → <code>main</code> / <code>(root)</code> 後按下 Save。</li>
-          <li>日後要調整價格，只要在 GitHub 直接上傳覆蓋同檔名的 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">價格表.xlsx</code>（保留「品名」、「價格」欄位），等約 1 分鐘重新整理網頁就會自動更新。</li>
+          <li><strong>Private Repo（資料區）</strong>：存放 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">價格表.xlsx</code> 與 GitHub Actions 設定檔。</li>
+          <li><strong>Public Repo（網頁區）</strong>：存放本 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">index.html</code> 與自動推送的 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">data.json</code>，並開啟 GitHub Pages。</li>
+          <li>日後要調整價格，只要進 <strong>Private Repo</strong> 上傳覆蓋 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">價格表.xlsx</code>，系統就會自動轉檔並更新網頁。</li>
         </ol>
         <div class="bg-blue-50 border border-blue-100 rounded-xl p-3 text-xs text-blue-800">
-          <strong>小技巧：</strong>Excel 裡如果日後增加「規格」、「單位」、「分類」或「備註」欄位，或新增多個工作表，網頁都會自動辨識並顯示在查價表裡！
+          <strong>小技巧：</strong>支援自動辨識「品名」、「價格」與額外欄位（如規格、單位、分類），以及多個工作表。
         </div>
       </div>
       <div class="px-5 py-3 bg-slate-50 border-t border-slate-100 text-right">
@@ -334,7 +333,7 @@
       }
     };
 
-    const EXCEL_URL = "./價格表.xlsx";
+    const DATA_URL = "./data.json";
 
     const state = {
       sheets: {},
@@ -387,31 +386,43 @@
       return isNaN(num) ? 0 : num;
     }
 
-    // Flexible parser for any Excel workbook uploaded to GitHub or previewed locally
-    function parseWorkbook(arrayBuffer) {
-      if (typeof XLSX === "undefined") {
-        throw new Error("Excel 解析元件尚未載入");
+    // Flexible parser for data.json pushed from Private Repo via GitHub Actions
+    function parseJsonData(payload) {
+      let rawSheets = {};
+      let updatedAt = "";
+
+      if (Array.isArray(payload)) {
+        rawSheets = { "價格表": payload };
+      } else if (payload && typeof payload === "object") {
+        if (typeof payload.updatedAt === "string") updatedAt = payload.updatedAt;
+        if (payload.sheets && typeof payload.sheets === "object" && !Array.isArray(payload.sheets)) {
+          rawSheets = payload.sheets;
+        } else {
+          Object.entries(payload).forEach(([k, v]) => {
+            if (Array.isArray(v)) rawSheets[k] = v;
+          });
+        }
       }
-      const wb = XLSX.read(arrayBuffer, { type: "array" });
-      const result = {};
 
-      wb.SheetNames.forEach((sheetName) => {
-        const ws = wb.Sheets[sheetName];
-        const json = XLSX.utils.sheet_to_json(ws, { defval: "" });
-        if (!json.length) return;
+      const nameCandidates = ["品名", "產品名稱", "名稱", "項目", "商品", "型號", "name", "item", "product"];
+      const priceCandidates = ["價格", "單價", "金額", "售價", "定價", "價錢", "price", "cost", "amount"];
+      const sheets = {};
 
-        const headers = Object.keys(json[0]).filter((h) => !h.startsWith("__EMPTY"));
-        const allHeaders = headers.length ? headers : Object.keys(json[0]);
+      Object.entries(rawSheets).forEach(([sheetName, json]) => {
+        if (!Array.isArray(json) || !json.length) return;
+        const firstRow = json.find((r) => r && typeof r === "object");
+        if (!firstRow) return;
 
-        const nameCandidates = ["品名", "產品名稱", "名稱", "項目", "商品", "型號", "name", "item", "product"];
-        const priceCandidates = ["價格", "單價", "金額", "售價", "定價", "價錢", "price", "cost", "amount"];
+        const allHeaders = Object.keys(firstRow).filter((h) => !h.startsWith("__EMPTY"));
+        if (!allHeaders.length) return;
 
-        let nameCol = allHeaders.find((h) => nameCandidates.some((k) => h.toLowerCase().includes(k))) || allHeaders[0];
-        let priceCol = allHeaders.find((h) => h !== nameCol && priceCandidates.some((k) => h.toLowerCase().includes(k))) || allHeaders[1] || allHeaders[0];
+        const nameCol = allHeaders.find((h) => nameCandidates.some((k) => h.toLowerCase().includes(k))) || allHeaders[0];
+        const priceCol = allHeaders.find((h) => h !== nameCol && priceCandidates.some((k) => h.toLowerCase().includes(k))) || allHeaders[1] || allHeaders[0];
         const extraCols = allHeaders.filter((h) => h !== nameCol && h !== priceCol);
 
         const rows = [];
         json.forEach((r, idx) => {
+          if (!r || typeof r !== "object") return;
           const nameVal = String(r[nameCol] ?? "").trim();
           const priceRaw = r[priceCol];
           if (!nameVal && (priceRaw === "" || priceRaw === null || priceRaw === undefined)) return;
@@ -424,34 +435,34 @@
         });
 
         if (rows.length > 0) {
-          result[sheetName] = { nameCol, priceCol, extraCols, rows };
+          sheets[sheetName] = { nameCol, priceCol, extraCols, rows };
         }
       });
 
-      return result;
+      return { sheets, updatedAt };
     }
 
     async function loadFromGitHub() {
-      setStatus("正在讀取 價格表.xlsx...", "bg-blue-400");
+      setStatus("正在讀取最新價格資料...", "bg-blue-400");
       try {
-        const res = await fetch(`${EXCEL_URL}?v=${Date.now()}`, { cache: "no-store" });
+        const res = await fetch(`${DATA_URL}?v=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const buf = await res.arrayBuffer();
-        const parsed = parseWorkbook(buf);
-        const names = Object.keys(parsed);
-        if (!names.length) throw new Error("Excel 檔案內沒有有效資料");
+        const payload = await res.json();
+        const { sheets, updatedAt } = parseJsonData(payload);
+        const names = Object.keys(sheets);
+        if (!names.length) throw new Error("data.json 內沒有有效資料");
 
-        state.sheets = parsed;
+        state.sheets = sheets;
         state.activeSheet = names[0];
         state.sourceType = "github";
-        setStatus(`已同步 GitHub：價格表.xlsx`, "bg-emerald-500");
+        setStatus(updatedAt ? `已同步資料（更新：${updatedAt}）` : "已同步最新價格資料", "bg-emerald-500");
         renderAll();
       } catch (err) {
-        // Fallback to built-in data from the user's attached Excel (e.g., local preview / Canvas)
+        // Fallback to built-in sample data (e.g., local preview / Canvas)
         state.sheets = JSON.parse(JSON.stringify(DEFAULT_SHEETS));
         state.activeSheet = Object.keys(state.sheets)[0];
         state.sourceType = "fallback";
-        setStatus("預覽模式：內建 價格表.xlsx 資料", "bg-amber-400");
+        setStatus("預覽模式：內建範例資料（等待 data.json）", "bg-amber-400");
         renderAll();
       }
     }
@@ -803,8 +814,8 @@
 
     $("reloadBtn").addEventListener("click", () => {
       loadFromGitHub().then(() => {
-        if (state.sourceType === "github") showToast("已重新載入 GitHub 最新價格表");
-        else showToast("目前無法讀取 ./價格表.xlsx，已使用內建範例", "info");
+        if (state.sourceType === "github") showToast("已重新載入最新價格資料");
+        else showToast("目前無法讀取 ./data.json，已使用內建範例", "info");
       });
     });
 

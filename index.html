@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>查價與價格計算系統</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    body {
+      font-family: "Inter", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    @keyframes slideUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .toast-enter {
+      animation: slideUp 0.2s ease-out forwards;
+    }
+    /* Custom thin scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-base sm:text-lg font-bold text-slate-900 truncate">查價與價格計算系統</h1>
+          <div class="flex items-center gap-2 text-xs text-slate-500">
+            <span id="statusBadge" class="inline-flex items-center gap-1.5 truncate">
+              <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
+              載入中...
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="reloadBtn" type="button" title="重新讀取 GitHub 上的 價格表.xlsx"
+          class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+          重新載入
+        </button>
+
+        <label class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+          </svg>
+          <span>預覽本機 Excel</span>
+          <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" class="sr-only" />
+        </label>
+
+        <button id="helpBtn" type="button" title="GitHub 更新說明"
+          class="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+
+    <!-- Mobile Tab Switcher -->
+    <div class="lg:hidden flex rounded-xl bg-slate-200/70 p-1 mb-4" role="tablist">
+      <button id="tabLookup" type="button" role="tab"
+        class="flex-1 py-2 text-sm font-semibold rounded-lg bg-white text-slate-900 shadow-sm transition-all cursor-pointer">
+        查價表 (<span id="mobileItemCount">0</span>)
+      </button>
+      <button id="tabCalc" type="button" role="tab"
+        class="flex-1 py-2 text-sm font-semibold rounded-lg text-slate-600 transition-all cursor-pointer">
+        計算清單 (<span id="mobileCartCount">0</span>)
+      </button>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+      <!-- Left Column: Price Lookup System -->
+      <section id="lookupPanel" class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+        <div class="p-4 sm:p-5 border-b border-slate-100 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+              <svg class="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+              </svg>
+              品項查價
+            </h2>
+            <span id="sheetInfo" class="text-xs text-slate-500 tabular-nums">共 0 筆資料</span>
+          </div>
+
+          <div class="flex flex-col sm:flex-row gap-2.5">
+            <div class="relative flex-1">
+              <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+              </svg>
+              <input id="searchInput" type="search" placeholder="輸入品名或關鍵字搜尋..."
+                class="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all" />
+            </div>
+
+            <select id="sortSelect"
+              class="px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white cursor-pointer">
+              <option value="default">預設順序</option>
+              <option value="price-asc">價格：低到高</option>
+              <option value="price-desc">價格：高到低</option>
+              <option value="name-asc">品名：A → Z</option>
+            </select>
+          </div>
+
+          <!-- Sheet selector (only shown if Excel has multiple sheets) -->
+          <div id="sheetSelectorWrap" class="hidden flex items-center gap-2 text-xs">
+            <span class="text-slate-500">工作表：</span>
+            <div id="sheetTabs" class="flex flex-wrap gap-1.5"></div>
+          </div>
+        </div>
+
+        <!-- Product Table -->
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead id="tableHead" class="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+              <!-- Dynamically rendered -->
+            </thead>
+            <tbody id="tableBody" class="divide-y divide-slate-100 text-sm">
+              <!-- Dynamically rendered -->
+            </tbody>
+          </table>
+        </div>
+
+        <div id="emptyLookup" class="hidden py-14 px-4 text-center">
+          <svg class="w-10 h-10 text-slate-300 mx-auto mb-2" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+          </svg>
+          <p class="text-sm font-medium text-slate-500">找不到符合的品項</p>
+          <button id="clearSearchBtn" type="button" class="mt-2 text-xs font-semibold text-blue-600 hover:underline cursor-pointer">
+            清除搜尋條件
+          </button>
+        </div>
+      </section>
+
+      <!-- Right Column: Price Calculator -->
+      <section id="calcPanel" class="hidden lg:flex lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex-col lg:sticky lg:top-20">
+        <div class="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-2">
+          <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <svg class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
+            </svg>
+            價格計算清單
+          </h2>
+          <div class="flex items-center gap-2">
+            <button id="addCustomBtn" type="button"
+              class="text-xs font-medium text-blue-600 hover:text-blue-700 hover:bg-blue-50 px-2.5 py-1 rounded-lg transition-colors cursor-pointer">
+              + 手動新增
+            </button>
+            <button id="clearCartBtn" type="button"
+              class="text-xs font-medium text-slate-500 hover:text-rose-600 hover:bg-rose-50 px-2.5 py-1 rounded-lg transition-colors cursor-pointer">
+              清空
+            </button>
+          </div>
+        </div>
+
+        <!-- Cart Items -->
+        <div id="cartList" class="divide-y divide-slate-100 max-h-[340px] overflow-y-auto px-4 sm:px-5">
+          <!-- Dynamically rendered -->
+        </div>
+
+        <div id="emptyCart" class="py-12 px-4 text-center">
+          <svg class="w-10 h-10 text-slate-300 mx-auto mb-2" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v6m3-3H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <p class="text-sm text-slate-500">尚未加入任何品項</p>
+          <p class="text-xs text-slate-400 mt-1">從左側查價表點擊「加入」即可開始計算總價</p>
+        </div>
+
+        <!-- Calculation Options & Summary -->
+        <div class="bg-slate-50 border-t border-slate-200 p-4 sm:p-5 space-y-3.5">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="discountInput" class="block text-xs font-medium text-slate-600 mb-1">折扣 (%)</label>
+              <div class="relative">
+                <input id="discountInput" type="number" min="0" max="100" step="1" value="0"
+                  class="w-full pr-7 pl-3 py-1.5 text-sm bg-white border border-slate-200 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
+              </div>
+              <p class="text-[11px] text-slate-400 mt-0.5">例：輸入 10 代表九折</p>
+            </div>
+
+            <div>
+              <label for="taxMode" class="block text-xs font-medium text-slate-600 mb-1">稅金計算</label>
+              <select id="taxMode"
+                class="w-full px-2.5 py-1.5 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer">
+                <option value="none">不計稅</option>
+                <option value="excl">外加 5% 營業稅</option>
+                <option value="incl">已含 5% 營業稅</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 pt-2 border-t border-slate-200 text-sm">
+            <div class="flex justify-between text-slate-600">
+              <span>小計 (<span id="totalQtyLabel" class="tabular-nums">0</span> 件)</span>
+              <span id="subtotalText" class="font-medium tabular-nums">NT$ 0</span>
+            </div>
+            <div id="discountRow" class="hidden flex justify-between text-rose-600">
+              <span id="discountLabel">折扣 (0%)</span>
+              <span id="discountText" class="font-medium tabular-nums">-NT$ 0</span>
+            </div>
+            <div id="taxRow" class="hidden flex justify-between text-slate-600">
+              <span id="taxLabel">營業稅 (5%)</span>
+              <span id="taxText" class="font-medium tabular-nums">NT$ 0</span>
+            </div>
+            <div class="flex justify-between items-baseline pt-2 border-t border-slate-200">
+              <span class="text-sm font-bold text-slate-900">總金額</span>
+              <span id="grandTotalText" class="text-2xl font-bold text-emerald-700 tabular-nums">NT$ 0</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 pt-1">
+            <button id="copyQuoteBtn" type="button"
+              class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-sm transition-colors cursor-pointer">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+              複製報價明細
+            </button>
+            <button id="exportCsvBtn" type="button"
+              class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition-colors cursor-pointer">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              匯出 CSV
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Help Modal (GitHub Deployment Guide) -->
+  <div id="helpModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full overflow-hidden border border-slate-200">
+      <div class="p-5 border-b border-slate-100 flex items-center justify-between">
+        <h3 class="text-base font-bold text-slate-900">GitHub 部署與更新說明</h3>
+        <button id="closeHelpBtn" type="button" class="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <div class="p-5 space-y-3 text-sm text-slate-600 leading-relaxed">
+        <p>這個網頁設計為 <strong>純靜態網頁</strong>，直接放在 GitHub Pages 即可免費運作，不需要架設伺服器：</p>
+        <ol class="list-decimal list-inside space-y-2 text-slate-700">
+          <li>在 GitHub 建立一個公開 Repository，上傳 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">index.html</code> 與 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">價格表.xlsx</code> 到<strong>同一個資料夾</strong>。</li>
+          <li>前往 <strong>Settings → Pages</strong>，Source 選擇 <code>Deploy from a branch</code> → <code>main</code> / <code>(root)</code> 後按下 Save。</li>
+          <li>日後要調整價格，只要在 GitHub 直接上傳覆蓋同檔名的 <code class="px-1.5 py-0.5 bg-slate-100 rounded text-xs">價格表.xlsx</code>（保留「品名」、「價格」欄位），等約 1 分鐘重新整理網頁就會自動更新。</li>
+        </ol>
+        <div class="bg-blue-50 border border-blue-100 rounded-xl p-3 text-xs text-blue-800">
+          <strong>小技巧：</strong>Excel 裡如果日後增加「規格」、「單位」、「分類」或「備註」欄位，或新增多個工作表，網頁都會自動辨識並顯示在查價表裡！
+        </div>
+      </div>
+      <div class="px-5 py-3 bg-slate-50 border-t border-slate-100 text-right">
+        <button id="okHelpBtn" type="button" class="px-4 py-1.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg cursor-pointer">
+          知道了
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Item Modal -->
+  <div id="customModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <form id="customForm" class="bg-white rounded-2xl shadow-xl max-w-sm w-full overflow-hidden border border-slate-200">
+      <div class="p-5 border-b border-slate-100 flex items-center justify-between">
+        <h3 class="text-base font-bold text-slate-900">手動新增計算品項</h3>
+        <button id="closeCustomBtn" type="button" class="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <div class="p-5 space-y-3">
+        <div>
+          <label for="customName" class="block text-xs font-medium text-slate-600 mb-1">品名</label>
+          <input id="customName" type="text" required placeholder="例如：運費 / 客製加工"
+            class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="customPrice" class="block text-xs font-medium text-slate-600 mb-1">單價 (NT$)</label>
+            <input id="customPrice" type="number" required min="0" step="any" placeholder="0"
+              class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label for="customQty" class="block text-xs font-medium text-slate-600 mb-1">數量</label>
+            <input id="customQty" type="number" required min="1" step="1" value="1"
+              class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        </div>
+      </div>
+      <div class="px-5 py-3 bg-slate-50 border-t border-slate-100 flex justify-end gap-2">
+        <button id="cancelCustomBtn" type="button" class="px-3.5 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-200 rounded-lg cursor-pointer">
+          取消
+        </button>
+        <button type="submit" class="px-4 py-1.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg cursor-pointer">
+          加入清單
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    // Default data extracted directly from the attached 價格表.xlsx
+    const DEFAULT_SHEETS = {
+      "工作表1": {
+        nameCol: "品名",
+        priceCol: "價格",
+        extraCols: [],
+        rows: [
+          { id: "工作表1__0", name: "A", price: 1000, raw: { "品名": "A", "價格": 1000 } },
+          { id: "工作表1__1", name: "B", price: 200,  raw: { "品名": "B", "價格": 200 } },
+          { id: "工作表1__2", name: "C", price: 400,  raw: { "品名": "C", "價格": 400 } },
+          { id: "工作表1__3", name: "D", price: 110,  raw: { "品名": "D", "價格": 110 } }
+        ]
+      }
+    };
+
+    const EXCEL_URL = "./價格表.xlsx";
+
+    const state = {
+      sheets: {},
+      activeSheet: "",
+      search: "",
+      sort: "default",
+      cart: [], // { id, name, price, qty, isCustom }
+      discount: 0,
+      taxMode: "none",
+      sourceType: "fallback" // "github" | "local" | "fallback"
+    };
+
+    // Helpers
+    const $ = (id) => document.getElementById(id);
+    const fmtNT = (n) => "NT$ " + Math.round(n).toLocaleString("zh-TW");
+    const escapeHtml = (str) => String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+    function showToast(msg, type = "success") {
+      const container = $("toastContainer");
+      const el = document.createElement("div");
+      const colors = type === "error"
+        ? "bg-rose-600 text-white"
+        : type === "info"
+        ? "bg-slate-800 text-white"
+        : "bg-emerald-600 text-white";
+      el.className = `toast-enter pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium ${colors}`;
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = "0";
+        el.style.transition = "opacity 0.2s ease";
+        setTimeout(() => el.remove(), 220);
+      }, 2400);
+    }
+
+    function setStatus(text, dotColor) {
+      const badge = $("statusBadge");
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full ${dotColor} shrink-0"></span><span class="truncate">${escapeHtml(text)}</span>`;
+    }
+
+    function parsePrice(val) {
+      if (typeof val === "number" && !isNaN(val)) return val;
+      const cleaned = String(val ?? "").replace(/[^0-9.\-]/g, "");
+      const num = parseFloat(cleaned);
+      return isNaN(num) ? 0 : num;
+    }
+
+    // Flexible parser for any Excel workbook uploaded to GitHub or previewed locally
+    function parseWorkbook(arrayBuffer) {
+      if (typeof XLSX === "undefined") {
+        throw new Error("Excel 解析元件尚未載入");
+      }
+      const wb = XLSX.read(arrayBuffer, { type: "array" });
+      const result = {};
+
+      wb.SheetNames.forEach((sheetName) => {
+        const ws = wb.Sheets[sheetName];
+        const json = XLSX.utils.sheet_to_json(ws, { defval: "" });
+        if (!json.length) return;
+
+        const headers = Object.keys(json[0]).filter((h) => !h.startsWith("__EMPTY"));
+        const allHeaders = headers.length ? headers : Object.keys(json[0]);
+
+        const nameCandidates = ["品名", "產品名稱", "名稱", "項目", "商品", "型號", "name", "item", "product"];
+        const priceCandidates = ["價格", "單價", "金額", "售價", "定價", "價錢", "price", "cost", "amount"];
+
+        let nameCol = allHeaders.find((h) => nameCandidates.some((k) => h.toLowerCase().includes(k))) || allHeaders[0];
+        let priceCol = allHeaders.find((h) => h !== nameCol && priceCandidates.some((k) => h.toLowerCase().includes(k))) || allHeaders[1] || allHeaders[0];
+        const extraCols = allHeaders.filter((h) => h !== nameCol && h !== priceCol);
+
+        const rows = [];
+        json.forEach((r, idx) => {
+          const nameVal = String(r[nameCol] ?? "").trim();
+          const priceRaw = r[priceCol];
+          if (!nameVal && (priceRaw === "" || priceRaw === null || priceRaw === undefined)) return;
+          rows.push({
+            id: `${sheetName}__${idx}`,
+            name: nameVal || `(未命名 #${idx + 1})`,
+            price: parsePrice(priceRaw),
+            raw: r
+          });
+        });
+
+        if (rows.length > 0) {
+          result[sheetName] = { nameCol, priceCol, extraCols, rows };
+        }
+      });
+
+      return result;
+    }
+
+    async function loadFromGitHub() {
+      setStatus("正在讀取 價格表.xlsx...", "bg-blue-400");
+      try {
+        const res = await fetch(`${EXCEL_URL}?v=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        const parsed = parseWorkbook(buf);
+        const names = Object.keys(parsed);
+        if (!names.length) throw new Error("Excel 檔案內沒有有效資料");
+
+        state.sheets = parsed;
+        state.activeSheet = names[0];
+        state.sourceType = "github";
+        setStatus(`已同步 GitHub：價格表.xlsx`, "bg-emerald-500");
+        renderAll();
+      } catch (err) {
+        // Fallback to built-in data from the user's attached Excel (e.g., local preview / Canvas)
+        state.sheets = JSON.parse(JSON.stringify(DEFAULT_SHEETS));
+        state.activeSheet = Object.keys(state.sheets)[0];
+        state.sourceType = "fallback";
+        setStatus("預覽模式：內建 價格表.xlsx 資料", "bg-amber-400");
+        renderAll();
+      }
+    }
+
+    function handleLocalFile(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = parseWorkbook(e.target.result);
+          const names = Object.keys(parsed);
+          if (!names.length) {
+            showToast("找不到有效的品名與價格資料", "error");
+            return;
+          }
+          state.sheets = parsed;
+          state.activeSheet = names[0];
+          state.sourceType = "local";
+          setStatus(`本機預覽：${file.name}`, "bg-blue-500");
+          showToast(`已載入 ${file.name}（共 ${parsed[names[0]].rows.length} 筆）`);
+          renderAll();
+        } catch (err) {
+          showToast("讀取 Excel 失敗，請確認檔案格式", "error");
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    // Cart Operations
+    function addToCart(item) {
+      const existing = state.cart.find((c) => c.id === item.id);
+      if (existing) {
+        existing.qty += 1;
+      } else {
+        state.cart.push({ id: item.id, name: item.name, price: item.price, qty: 1, isCustom: false });
+      }
+      renderCart();
+      showToast(`已加入「${item.name}」`);
+    }
+
+    function updateQty(id, newQty) {
+      const q = Math.floor(Number(newQty));
+      if (isNaN(q) || q <= 0) {
+        state.cart = state.cart.filter((c) => c.id !== id);
+      } else {
+        const item = state.cart.find((c) => c.id === id);
+        if (item) item.qty = q;
+      }
+      renderCart();
+    }
+
+    function removeFromCart(id) {
+      state.cart = state.cart.filter((c) => c.id !== id);
+      renderCart();
+    }
+
+    function getTotals() {
+      const totalQty = state.cart.reduce((s, c) => s + c.qty, 0);
+      const subtotal = state.cart.reduce((s, c) => s + c.price * c.qty, 0);
+      const discountRate = Math.min(100, Math.max(0, Number(state.discount) || 0));
+      const discountAmt = subtotal * (discountRate / 100);
+      const afterDiscount = Math.max(0, subtotal - discountAmt);
+
+      let taxAmt = 0;
+      let grandTotal = afterDiscount;
+      if (state.taxMode === "excl") {
+        taxAmt = afterDiscount * 0.05;
+        grandTotal = afterDiscount + taxAmt;
+      } else if (state.taxMode === "incl") {
+        taxAmt = afterDiscount - afterDiscount / 1.05;
+        grandTotal = afterDiscount;
+      }
+
+      return { totalQty, subtotal, discountRate, discountAmt, afterDiscount, taxAmt, grandTotal };
+    }
+
+    // Rendering
+    function renderSheetTabs() {
+      const names = Object.keys(state.sheets);
+      const wrap = $("sheetSelectorWrap");
+      const tabs = $("sheetTabs");
+      if (names.length <= 1) {
+        wrap.classList.add("hidden");
+        return;
+      }
+      wrap.classList.remove("hidden");
+      tabs.innerHTML = names.map((name) => {
+        const active = name === state.activeSheet;
+        return `<button type="button" data-sheet="${escapeHtml(name)}"
+          class="px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+            active ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+          }">${escapeHtml(name)}</button>`;
+      }).join("");
+    }
+
+    function renderTable() {
+      const sheet = state.sheets[state.activeSheet];
+      if (!sheet) return;
+
+      const keyword = state.search.trim().toLowerCase();
+      let filtered = sheet.rows.filter((row) => {
+        if (!keyword) return true;
+        return Object.values(row.raw).some((v) => String(v ?? "").toLowerCase().includes(keyword));
+      });
+
+      if (state.sort === "price-asc") filtered = [...filtered].sort((a, b) => a.price - b.price);
+      else if (state.sort === "price-desc") filtered = [...filtered].sort((a, b) => b.price - a.price);
+      else if (state.sort === "name-asc") filtered = [...filtered].sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
+
+      $("sheetInfo").textContent = `顯示 ${filtered.length} / ${sheet.rows.length} 筆`;
+      $("mobileItemCount").textContent = sheet.rows.length;
+
+      // Render Header
+      const extraHeaders = sheet.extraCols.slice(0, 3).map((c) => `<th class="py-3 px-3 whitespace-nowrap">${escapeHtml(c)}</th>`).join("");
+      $("tableHead").innerHTML = `
+        <tr>
+          <th class="py-3 px-4 whitespace-nowrap">${escapeHtml(sheet.nameCol)}</th>
+          ${extraHeaders}
+          <th class="py-3 px-4 text-right whitespace-nowrap">${escapeHtml(sheet.priceCol)}</th>
+          <th class="py-3 px-4 text-right whitespace-nowrap w-24">操作</th>
+        </tr>
+      `;
+
+      // Render Body
+      const body = $("tableBody");
+      const empty = $("emptyLookup");
+      if (!filtered.length) {
+        body.innerHTML = "";
+        empty.classList.remove("hidden");
+        return;
+      }
+      empty.classList.add("hidden");
+
+      body.innerHTML = filtered.map((row) => {
+        const extraCells = sheet.extraCols.slice(0, 3).map((c) =>
+          `<td class="py-3 px-3 text-slate-500 whitespace-nowrap">${escapeHtml(row.raw[c] ?? "")}</td>`
+        ).join("");
+        const inCart = state.cart.find((c) => c.id === row.id);
+        return `
+          <tr class="hover:bg-blue-50/40 transition-colors">
+            <td class="py-3 px-4 font-semibold text-slate-900">${escapeHtml(row.name)}</td>
+            ${extraCells}
+            <td class="py-3 px-4 text-right font-semibold text-slate-800 tabular-nums whitespace-nowrap">${fmtNT(row.price)}</td>
+            <td class="py-3 px-4 text-right whitespace-nowrap">
+              <button type="button" data-add-id="${escapeHtml(row.id)}"
+                class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  inCart
+                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                    : "bg-blue-600 text-white hover:bg-blue-700"
+                }">
+                ${inCart ? `已選 ${inCart.qty}` : "+ 加入"}
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderCart() {
+      const list = $("cartList");
+      const empty = $("emptyCart");
+      const totals = getTotals();
+
+      $("mobileCartCount").textContent = totals.totalQty;
+
+      if (!state.cart.length) {
+        list.innerHTML = "";
+        empty.classList.remove("hidden");
+      } else {
+        empty.classList.add("hidden");
+        list.innerHTML = state.cart.map((item) => `
+          <div class="py-3 flex items-center justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <span class="font-semibold text-sm text-slate-900 truncate">${escapeHtml(item.name)}</span>
+                ${item.isCustom ? `<span class="text-[10px] px-1.5 py-0.5 bg-slate-100 text-slate-500 rounded">手動</span>` : ""}
+              </div>
+              <div class="text-xs text-slate-500 tabular-nums mt-0.5">單價 ${fmtNT(item.price)}</div>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <div class="inline-flex items-center border border-slate-200 rounded-lg bg-slate-50 overflow-hidden">
+                <button type="button" data-dec="${escapeHtml(item.id)}" class="w-7 h-7 flex items-center justify-center text-slate-600 hover:bg-slate-200 cursor-pointer">−</button>
+                <input type="number" min="1" step="1" value="${item.qty}" data-qty="${escapeHtml(item.id)}"
+                  class="w-10 text-center text-xs font-semibold bg-white h-7 tabular-nums focus:outline-none" />
+                <button type="button" data-inc="${escapeHtml(item.id)}" class="w-7 h-7 flex items-center justify-center text-slate-600 hover:bg-slate-200 cursor-pointer">+</button>
+              </div>
+              <div class="w-20 text-right text-sm font-semibold text-slate-900 tabular-nums">${fmtNT(item.price * item.qty)}</div>
+              <button type="button" data-del="${escapeHtml(item.id)}" title="移除"
+                class="p-1 text-slate-400 hover:text-rose-600 rounded cursor-pointer">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        `).join("");
+      }
+
+      $("totalQtyLabel").textContent = totals.totalQty;
+      $("subtotalText").textContent = fmtNT(totals.subtotal);
+
+      if (totals.discountRate > 0) {
+        $("discountRow").classList.remove("hidden");
+        $("discountLabel").textContent = `折扣 (${totals.discountRate}%)`;
+        $("discountText").textContent = `-${fmtNT(totals.discountAmt)}`;
+      } else {
+        $("discountRow").classList.add("hidden");
+      }
+
+      if (state.taxMode !== "none") {
+        $("taxRow").classList.remove("hidden");
+        $("taxLabel").textContent = state.taxMode === "excl" ? "營業稅 (+5%)" : "內含營業稅 (5%)";
+        $("taxText").textContent = fmtNT(totals.taxAmt);
+      } else {
+        $("taxRow").classList.add("hidden");
+      }
+
+      $("grandTotalText").textContent = fmtNT(totals.grandTotal);
+
+      // Keep "已選 X" badges in sync in lookup table
+      renderTable();
+    }
+
+    function renderAll() {
+      renderSheetTabs();
+      renderTable();
+      renderCart();
+    }
+
+    function buildQuoteText() {
+      const totals = getTotals();
+      const lines = ["【報價明細】"];
+      state.cart.forEach((c) => {
+        lines.push(`${c.name} × ${c.qty}（單價 ${fmtNT(c.price)}）= ${fmtNT(c.price * c.qty)}`);
+      });
+      lines.push("--------------------");
+      lines.push(`小計：${fmtNT(totals.subtotal)}`);
+      if (totals.discountRate > 0) {
+        lines.push(`折扣 (${totals.discountRate}%)：-${fmtNT(totals.discountAmt)}`);
+      }
+      if (state.taxMode === "excl") {
+        lines.push(`營業稅 (5%)：${fmtNT(totals.taxAmt)}`);
+      } else if (state.taxMode === "incl") {
+        lines.push(`內含營業稅 (5%)：${fmtNT(totals.taxAmt)}`);
+      }
+      lines.push(`總金額：${fmtNT(totals.grandTotal)}`);
+      return lines.join("\n");
+    }
+
+    async function copyQuote() {
+      if (!state.cart.length) {
+        showToast("請先加入至少一個品項", "info");
+        return;
+      }
+      const text = buildQuoteText();
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast("已複製報價明細，可直接貼上使用");
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        showToast("已複製報價明細，可直接貼上使用");
+      }
+    }
+
+    function exportCsv() {
+      if (!state.cart.length) {
+        showToast("請先加入至少一個品項", "info");
+        return;
+      }
+      const totals = getTotals();
+      const rows = [["品名", "單價", "數量", "小計"]];
+      state.cart.forEach((c) => rows.push([c.name, c.price, c.qty, c.price * c.qty]));
+      rows.push(["小計", "", totals.totalQty, Math.round(totals.subtotal)]);
+      if (totals.discountRate > 0) rows.push([`折扣 (${totals.discountRate}%)`, "", "", -Math.round(totals.discountAmt)]);
+      if (state.taxMode === "excl") rows.push(["營業稅 (5%)", "", "", Math.round(totals.taxAmt)]);
+      if (state.taxMode === "incl") rows.push(["內含營業稅 (5%)", "", "", Math.round(totals.taxAmt)]);
+      rows.push(["總金額", "", "", Math.round(totals.grandTotal)]);
+
+      const csv = "\uFEFF" + rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "報價計算明細.csv";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast("已匯出 報價計算明細.csv");
+    }
+
+    // Event Listeners
+    $("searchInput").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      renderTable();
+    });
+
+    $("clearSearchBtn").addEventListener("click", () => {
+      state.search = "";
+      $("searchInput").value = "";
+      renderTable();
+    });
+
+    $("sortSelect").addEventListener("change", (e) => {
+      state.sort = e.target.value;
+      renderTable();
+    });
+
+    $("sheetTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-sheet]");
+      if (!btn) return;
+      state.activeSheet = btn.dataset.sheet;
+      renderSheetTabs();
+      renderTable();
+    });
+
+    $("tableBody").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-add-id]");
+      if (!btn) return;
+      const sheet = state.sheets[state.activeSheet];
+      const item = sheet?.rows.find((r) => r.id === btn.dataset.addId);
+      if (item) addToCart(item);
+    });
+
+    $("cartList").addEventListener("click", (e) => {
+      const dec = e.target.closest("[data-dec]");
+      const inc = e.target.closest("[data-inc]");
+      const del = e.target.closest("[data-del]");
+      if (dec) {
+        const item = state.cart.find((c) => c.id === dec.dataset.dec);
+        if (item) updateQty(item.id, item.qty - 1);
+      } else if (inc) {
+        const item = state.cart.find((c) => c.id === inc.dataset.inc);
+        if (item) updateQty(item.id, item.qty + 1);
+      } else if (del) {
+        removeFromCart(del.dataset.del);
+      }
+    });
+
+    $("cartList").addEventListener("change", (e) => {
+      const input = e.target.closest("[data-qty]");
+      if (!input) return;
+      updateQty(input.dataset.qty, input.value);
+    });
+
+    $("discountInput").addEventListener("input", (e) => {
+      state.discount = e.target.value;
+      renderCart();
+    });
+
+    $("taxMode").addEventListener("change", (e) => {
+      state.taxMode = e.target.value;
+      renderCart();
+    });
+
+    $("clearCartBtn").addEventListener("click", () => {
+      if (!state.cart.length) return;
+      state.cart = [];
+      renderCart();
+      showToast("已清空計算清單", "info");
+    });
+
+    $("copyQuoteBtn").addEventListener("click", copyQuote);
+    $("exportCsvBtn").addEventListener("click", exportCsv);
+
+    $("fileInput").addEventListener("change", (e) => {
+      handleLocalFile(e.target.files[0]);
+      e.target.value = "";
+    });
+
+    $("reloadBtn").addEventListener("click", () => {
+      loadFromGitHub().then(() => {
+        if (state.sourceType === "github") showToast("已重新載入 GitHub 最新價格表");
+        else showToast("目前無法讀取 ./價格表.xlsx，已使用內建範例", "info");
+      });
+    });
+
+    // Mobile Tabs
+    function switchMobileTab(tab) {
+      const isLookup = tab === "lookup";
+      $("lookupPanel").classList.toggle("hidden", !isLookup);
+      $("calcPanel").classList.toggle("hidden", isLookup);
+      $("calcPanel").classList.toggle("flex", !isLookup);
+
+      $("tabLookup").className = isLookup
+        ? "flex-1 py-2 text-sm font-semibold rounded-lg bg-white text-slate-900 shadow-sm transition-all cursor-pointer"
+        : "flex-1 py-2 text-sm font-semibold rounded-lg text-slate-600 transition-all cursor-pointer";
+      $("tabCalc").className = !isLookup
+        ? "flex-1 py-2 text-sm font-semibold rounded-lg bg-white text-slate-900 shadow-sm transition-all cursor-pointer"
+        : "flex-1 py-2 text-sm font-semibold rounded-lg text-slate-600 transition-all cursor-pointer";
+    }
+    $("tabLookup").addEventListener("click", () => switchMobileTab("lookup"));
+    $("tabCalc").addEventListener("click", () => switchMobileTab("calc"));
+
+    // Help Modal
+    $("helpBtn").addEventListener("click", () => $("helpModal").classList.remove("hidden"));
+    $("closeHelpBtn").addEventListener("click", () => $("helpModal").classList.add("hidden"));
+    $("okHelpBtn").addEventListener("click", () => $("helpModal").classList.add("hidden"));
+    $("helpModal").addEventListener("click", (e) => {
+      if (e.target === $("helpModal")) $("helpModal").classList.add("hidden");
+    });
+
+    // Custom Item Modal
+    $("addCustomBtn").addEventListener("click", () => {
+      $("customModal").classList.remove("hidden");
+      $("customName").focus();
+    });
+    const closeCustom = () => {
+      $("customModal").classList.add("hidden");
+      $("customForm").reset();
+      $("customQty").value = "1";
+    };
+    $("closeCustomBtn").addEventListener("click", closeCustom);
+    $("cancelCustomBtn").addEventListener("click", closeCustom);
+    $("customModal").addEventListener("click", (e) => {
+      if (e.target === $("customModal")) closeCustom();
+    });
+    $("customForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = $("customName").value.trim();
+      const price = parsePrice($("customPrice").value);
+      const qty = Math.max(1, Math.floor(Number($("customQty").value) || 1));
+      if (!name) return;
+      state.cart.push({
+        id: `custom__${Date.now()}`,
+        name,
+        price,
+        qty,
+        isCustom: true
+      });
+      closeCustom();
+      renderCart();
+      showToast(`已新增手動品項「${name}」`);
+    });
+
+    // Boot
+    loadFromGitHub();
+  </script>
+</body>
+</html>
